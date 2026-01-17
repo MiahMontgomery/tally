@@ -1,0 +1,237 @@
+// Tally - Warehouse & Inventory Management Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  users            User[]
+  items            Item[]
+  locations        Location[]
+  lots             Lot[]
+  movements        Movement[]
+  activities       Activity[]
+  plannedInbound   PlannedInbound[]
+  plannedOutbound  PlannedOutbound[]
+  settings         OrganizationSettings?
+  
+  @@index([name])
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  role           String    @default("user") // user, admin
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  
+  movements      Movement[]
+  activities     Activity[]
+  
+  @@index([organizationId])
+  @@index([email])
+}
+
+model Location {
+  id           String   @id @default(cuid())
+  name         String
+  parentId     String?
+  parent       Location? @relation("LocationHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Location[] @relation("LocationHierarchy")
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  items        Item[]
+  lots         Lot[]
+  movementsFrom Movement[] @relation("MovementFrom")
+  movementsTo   Movement[] @relation("MovementTo")
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([parentId])
+}
+
+model Item {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  name         String
+  category     String?
+  unitCost     Decimal?  @db.Decimal(10, 2)
+  barcodeValue String?   // Unique per org, nullable
+  locationId   String?
+  location     Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  reorderPoint Int?
+  
+  lots         Lot[]
+  movements    Movement[]
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([organizationId, barcodeValue])
+  @@index([organizationId])
+  @@index([locationId])
+  @@index([barcodeValue])
+}
+
+model Lot {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  itemId       String
+  item         Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  lotCode      String?
+  expiryDate   DateTime?
+  quantityOnHand Int    @default(0)
+  locationId   String?
+  location     Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  
+  movements    Movement[]
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([itemId])
+  @@index([locationId])
+  @@index([expiryDate])
+}
+
+model Movement {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  type         String   // INBOUND | OUTBOUND | ADJUSTMENT | MOVE | RETURN | RGA
+  itemId       String
+  item         Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  lotId        String?
+  lot          Lot?      @relation(fields: [lotId], references: [id], onDelete: SetNull)
+  
+  quantity     Int
+  fromLocationId String?
+  fromLocation Location? @relation("MovementFrom", fields: [fromLocationId], references: [id], onDelete: SetNull)
+  toLocationId String?
+  toLocation   Location? @relation("MovementTo", fields: [toLocationId], references: [id], onDelete: SetNull)
+  
+  counterparty String?  // vendor/customer/job
+  reference    String?  // PO#, SO#, Job#, RGA#
+  reason        String? // received, picked, damaged, counted, etc.
+  note          String? @db.Text
+  unitCostAtTime Decimal? @db.Decimal(10, 2)
+  
+  // RGA/Return specific
+  rgaStatus    String?  // OPEN | SHIPPED | CREDITED
+  creditedAmount Decimal? @db.Decimal(10, 2)
+  
+  createdByUserId String
+  createdByUser User @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  
+  createdAt    DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([itemId])
+  @@index([lotId])
+  @@index([type])
+  @@index([createdAt])
+  @@index([rgaStatus])
+  @@index([reference])
+}
+
+model PlannedInbound {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  counterparty String
+  reference    String?  // PO#
+  expectedDate DateTime?
+  status       String   @default("PLANNED") // PLANNED | COMPLETED | CANCELLED
+  note         String?  @db.Text
+  
+  items        Json     // Array of { itemId, quantity, unitCost }
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([expectedDate])
+}
+
+model PlannedOutbound {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  counterparty String
+  reference    String?  // SO#, Job#
+  expectedDate DateTime?
+  status       String   @default("PLANNED") // PLANNED | COMPLETED | CANCELLED
+  note         String?  @db.Text
+  
+  items        Json     // Array of { itemId, lotId?, quantity }
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([expectedDate])
+}
+
+model Activity {
+  id           String   @id @default(cuid())
+  organizationId String
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  entityType   String   // ITEM | LOT | MOVEMENT | LOCATION | SETTINGS
+  entityId     String?
+  action       String
+  metadata     Json?
+  
+  createdAt    DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model OrganizationSettings {
+  id           String   @id @default(cuid())
+  organizationId String  @unique
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  
+  defaultBarcodeMode String @default("GENERATED") // GENERATED | CUSTOMER_PROVIDED | BOTH
+  
+  // Savings model defaults
+  hourlyRate   Decimal  @default(45) @db.Decimal(10, 2)
+  avgSearchMinutesSavedPerDay Int @default(10)
+  avgMisPickCost Decimal @default(150) @db.Decimal(10, 2)
+  avgExpiredStockMonthly Decimal @default(300) @db.Decimal(10, 2)
+  avgUnclaimedReturnsMonthly Decimal @default(250) @db.Decimal(10, 2)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
